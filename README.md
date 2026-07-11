@@ -6,8 +6,6 @@ It covers the full stack: data acquisition, EDA, feature engineering, model
 development with experiment tracking, packaging, automated testing, CI/CD,
 containerization, Kubernetes deployment, and monitoring.
 
-> Replace `<your-username>` and image names below with your own before submitting.
-
 ---
 
 ## Design decisions
@@ -96,7 +94,7 @@ heart-disease-mlops/
 
 ```bash
 # 1. Clone
-git clone https://github.com/<your-username>/heart-disease-mlops.git
+git clone https://github.com/nikkita-28/heart-disease-mlops.git
 cd heart-disease-mlops
 
 # 2. Create a virtual environment
