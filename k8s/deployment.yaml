@@ -14,14 +14,12 @@ spec:
       labels:
         app: heart-disease-api
       annotations:
-        # Tell Prometheus to scrape this pod's /metrics endpoint
         prometheus.io/scrape: "true"
         prometheus.io/port: "8000"
         prometheus.io/path: "/metrics"
     spec:
       containers:
         - name: heart-disease-api
-          # Replace with your pushed image, e.g. <dockerhub-user>/heart-disease-api:1.0.0
           image: heart-disease-api:latest
           imagePullPolicy: IfNotPresent
           ports:
