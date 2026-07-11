@@ -40,26 +40,27 @@ the pipeline (so there is no train/serve skew):
 ## Architecture
 
 ```
-                +-------------------+
-   raw data --> | data_preprocessing| --> ColumnTransformer pipeline
-                +-------------------+
+                +--------------------+
+   raw data --> | data_preprocessing | --> FeatureEngineer -> ColumnTransformer
+                +--------------------+
                           |
                           v
-                +-------------------+      MLflow (params, metrics,
-                |     train.py      | ---> ROC, confusion matrix,
-                | LogReg + RF + CV  |      model artifacts)
-                +-------------------+
+                +--------------------+     MLflow (params, metrics, ROC,
+                |      train.py      | --> confusion matrix, feature
+                | 3 models, F2, 10CV |     importance, model artifacts)
+                +--------------------+
                           | best model.pkl + preprocessor.pkl
                           v
-                +-------------------+
-                |  FastAPI (api/)   |  /predict  /health  /metrics
-                +-------------------+
+                +--------------------+
+                |   FastAPI (api/)   |  /predict  /predict/batch
+                |                    |  /health   /model-info  /metrics
+                +--------------------+
                           | Docker image
                           v
-                +-------------------+      +------------+   +---------+
-                |  Kubernetes pods  | ---> | Prometheus | ->| Grafana |
-                | (Deployment+Svc)  |      +------------+   +---------+
-                +-------------------+
+                +--------------------+     +------------+    +---------+
+                |  Kubernetes pods   | --> | Prometheus | -> | Grafana |
+                | (Deployment + Svc) |     +------------+    +---------+
+                +--------------------+
 ```
 
 CI/CD (GitHub Actions): **lint → test → train → docker build & smoke-test**.
@@ -71,16 +72,18 @@ CI/CD (GitHub Actions): **lint → test → train → docker build & smoke-test*
 ```
 heart-disease-mlops/
 ├── data/download_data.py        # fetch UCI dataset (ucimlrepo + mirror fallback)
-├── notebooks/01_eda.ipynb       # exploratory data analysis
+├── notebooks/
+│   ├── 01_eda.ipynb             # exploratory data analysis
+│   └── 02_model_training.ipynb  # training walkthrough
 ├── src/
-│   ├── config.py                # paths, features, hyperparameter grids
+│   ├── config.py                # paths, features, thresholds, hyperparameter grids
 │   ├── data_preprocessing.py    # cleaning + reusable preprocessing pipeline
-│   ├── feature_engineering.py   # domain-driven engineered features (sklearn transformer)
-│   ├── train.py                 # tuning, CV, MLflow logging, model saving
-│   ├── evaluate.py              # metrics + ROC / confusion-matrix plots
-│   └── predict.py               # inference helper
-├── api/                         # FastAPI service (/predict, /health, /metrics)
-├── tests/                       # pytest suite (preprocessing, model, API)
+│   ├── feature_engineering.py   # domain-driven features (sklearn transformer)
+│   ├── train.py                 # tuning, CV, MLflow logging, model selection
+│   ├── evaluate.py              # metrics + ROC / confusion matrix / importance plots
+│   └── predict.py               # inference helper (threshold + risk banding)
+├── api/                         # FastAPI service
+├── tests/                       # pytest suite (34 tests)
 ├── Dockerfile                   # serving image
 ├── docker-compose.yml           # API + Prometheus + Grafana
 ├── k8s/                         # deployment, service, ingress, Helm chart
@@ -97,13 +100,15 @@ heart-disease-mlops/
 git clone https://github.com/nikkita-28/heart-disease-mlops.git
 cd heart-disease-mlops
 
-# 2. Create a virtual environment
+# 2. Create a virtual environment (Python 3.11)
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 
 # 3. Install dependencies
 pip install -r requirements.txt
 ```
+
+> **Python version:** use 3.11 to match the Dockerfile and CI environment.
 
 ---
 
@@ -116,7 +121,7 @@ python data/download_data.py
 Downloads the UCI Heart Disease dataset to `data/raw/heart_disease.csv`.
 Tries the `ucimlrepo` API first, falling back to a public GitHub mirror.
 
-## 2. Explore (optional)
+## 2. Explore
 
 ```bash
 jupyter notebook notebooks/01_eda.ipynb
@@ -128,9 +133,10 @@ jupyter notebook notebooks/01_eda.ipynb
 python -m src.train
 ```
 
-This trains Logistic Regression and Random Forest with `GridSearchCV`
-(5-fold stratified CV), logs everything to MLflow, and saves the best model
-to `models/model.pkl` plus the fitted preprocessor to `models/preprocessor.pkl`.
+Trains **Logistic Regression, Random Forest, and Gradient Boosting** with
+`GridSearchCV` (10-fold stratified CV), selecting on **F2** (recall-weighted).
+All runs are logged to MLflow; the winning model is saved to `models/model.pkl`
+and the fitted preprocessor to `models/preprocessor.pkl`.
 
 View experiment tracking:
 
@@ -139,10 +145,36 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db
 # open http://localhost:5000
 ```
 
+### Results
+
+| Model | Test F2 | Recall | Specificity | Precision | Accuracy | ROC-AUC |
+|---|---|---|---|---|---|---|
+| **Logistic Regression** ✅ | **0.873** | **0.943** | 0.610 | 0.674 | 0.763 | **0.884** |
+| Gradient Boosting | 0.769 | 0.800 | 0.659 | 0.667 | 0.724 | 0.804 |
+| Random Forest | 0.758 | 0.771 | **0.732** | **0.711** | 0.750 | 0.824 |
+
+**Logistic Regression** wins on both F2 and ROC-AUC. With ~300 rows and largely
+linear clinical relationships, the tree ensembles had the capacity to overfit
+without enough data to justify it — the simpler model generalized better.
+
+The grid independently converged on `C=0.05` (heavy regularization) with
+`class_weight='balanced'`: the F2 objective pushed it toward a cautious,
+recall-hungry model without any manual nudging.
+
+Note the trade-off F2 enforces. LogReg catches **94.3%** of diseased patients but
+clears only 61% of healthy ones. Random Forest is the mirror image — best
+specificity and precision, but it misses ~23% of sick patients, which is the wrong
+trade for a screening tool. Had we optimized for **accuracy**, all three models
+would look nearly interchangeable (0.72–0.76) and the choice would have been close
+to arbitrary; F2 separates them cleanly (0.873 vs 0.758).
+
+*Caveat: the test set is only 76 rows, so these point estimates carry real
+variance — CV F2 for LogReg was 0.805, below its test score.*
+
 ## 4. Run tests
 
 ```bash
-pytest
+pytest        # 34 tests across preprocessing, feature engineering, model, API
 ```
 
 ---
@@ -175,15 +207,24 @@ Response:
 {
   "prediction": 1,
   "label": "Heart Disease",
-  "probability": 0.4949,
-  "confidence": 0.4949,
+  "probability": 0.4527,
+  "confidence": 0.4527,
   "risk_band": "Moderate",
   "threshold": 0.45
 }
 ```
 
-Other endpoints: `GET /model-info` (which model is serving), `POST /predict/batch`
-(score up to 100 patients at once), `GET /metrics` (Prometheus).
+### Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/predict` | Score one patient |
+| `POST` | `/predict/batch` | Score up to 100 patients in one call |
+| `GET` | `/health` | Liveness + model-loaded check |
+| `GET` | `/model-info` | Which model is currently serving |
+| `GET` | `/metrics` | Prometheus metrics |
+
+Every response carries an `X-Request-ID` header for log tracing.
 
 ### With Docker
 
@@ -193,6 +234,9 @@ docker build -t heart-disease-api:latest .
 docker run -p 8000:8000 heart-disease-api:latest
 ```
 
+The image includes a `HEALTHCHECK` that polls `/health`, so `docker ps` reports
+container health directly.
+
 ---
 
 ## Monitoring stack (API + Prometheus + Grafana)
@@ -201,32 +245,49 @@ docker run -p 8000:8000 heart-disease-api:latest
 docker compose up --build
 ```
 
-| Service    | URL                      | Notes                 |
-|------------|--------------------------|-----------------------|
-| API        | http://localhost:8000/docs | Swagger UI          |
-| Prometheus | http://localhost:9090    | metrics & targets     |
-| Grafana    | http://localhost:3000    | admin / admin         |
+| Service    | URL                        | Notes           |
+|------------|----------------------------|-----------------|
+| API        | http://localhost:8000/docs | Swagger UI      |
+| Prometheus | http://localhost:9090      | metrics/targets |
+| Grafana    | http://localhost:3000      | admin / admin   |
 
-The Grafana dashboard "Heart Disease API Monitoring" is auto-provisioned with
-request-rate, latency (p95), and prediction-outcome panels.
+The dashboard **"Heart Disease Screening API — Monitoring"** is auto-provisioned
+with six panels: request rate, prediction outcomes, latency (p95), total
+predictions served, risk-band distribution, and a probability-distribution
+**drift signal**.
+
+Beyond standard HTTP metrics, three model-specific Prometheus series are exported:
+
+- `heart_predictions_total{outcome}` — volume split by predicted outcome. A sudden
+  shift in the disease/no-disease ratio can indicate data drift or an upstream bug.
+- `heart_risk_band_total{band}` — volume split by risk band.
+- `heart_prediction_probability` — histogram of raw predicted probabilities. If this
+  starts piling up near the 0.45 threshold, the model is becoming uncertain and may
+  need retraining.
 
 ---
 
 ## Kubernetes deployment
 
-### Minikube (local)
+### Docker Desktop Kubernetes (used here)
+
+Enable Kubernetes in Docker Desktop → **Settings → Kubernetes → Enable**.
 
 ```bash
-minikube start
-eval $(minikube docker-env)          # build image into minikube's docker
 docker build -t heart-disease-api:latest .
 
 kubectl apply -f k8s/deployment.yaml
 kubectl apply -f k8s/service.yaml
 
 kubectl get pods
-minikube service heart-disease-api   # opens the service URL
+kubectl get svc
+
+kubectl port-forward svc/heart-disease-api 8080:80
+# open http://localhost:8080/docs
 ```
+
+The Deployment runs **2 replicas** with liveness and readiness probes against
+`/health`, plus CPU/memory requests and limits.
 
 ### Helm
 
@@ -235,10 +296,21 @@ helm install heart k8s/helm
 kubectl get pods,svc
 ```
 
+### Minikube
+
+```bash
+minikube start
+eval $(minikube docker-env)
+docker build -t heart-disease-api:latest .
+
+kubectl apply -f k8s/deployment.yaml -f k8s/service.yaml
+minikube service heart-disease-api
+```
+
 ### Cloud (GKE / EKS / AKS)
 
-Push the image to a registry, update `image` in `k8s/deployment.yaml`
-(or `k8s/helm/values.yaml`), then `kubectl apply -f k8s/`. The `Service` is a
+Push the image to a registry, update `image` in `k8s/deployment.yaml` (or
+`k8s/helm/values.yaml`), then `kubectl apply -f k8s/`. The `Service` is a
 `LoadBalancer`, which provisions an external IP on managed clusters.
 
 ---
@@ -247,26 +319,27 @@ Push the image to a registry, update `image` in `k8s/deployment.yaml`
 
 `.github/workflows/ci-cd.yml` runs on every push / PR to `main`:
 
-1. **lint** — flake8 (hard-fails on syntax errors / undefined names)
-2. **test** — install deps, download data, train, run pytest; uploads the
-   trained model and MLflow DB as artifacts
-3. **docker-build** — builds the image and smoke-tests `/health` in a container
+1. **lint** — flake8; hard-fails on syntax errors and undefined names
+2. **test** — installs deps, downloads data, trains, runs the pytest suite;
+   uploads the trained model and MLflow DB as build artifacts
+3. **docker-build** — builds the serving image and smoke-tests `/health` inside
+   a running container
 
-The pipeline fails on any test or build error.
+The pipeline fails on any lint, test, or build error.
 
 ---
 
 ## Tech stack
 
-Python · scikit-learn · MLflow · FastAPI · Docker · Kubernetes · Helm ·
+Python 3.11 · scikit-learn · MLflow · FastAPI · Docker · Kubernetes · Helm ·
 Prometheus · Grafana · GitHub Actions · pytest
 
 ---
 
 ## Notes on reproducibility
 
-- All randomness is seeded (`RANDOM_STATE` in `src/config.py`).
-- The fitted preprocessing pipeline is saved and reused at inference so
-  training and serving apply identical transforms.
+- All randomness is seeded (`RANDOM_STATE = 2024` in `src/config.py`).
+- Feature engineering and preprocessing live **inside** the saved pipeline, so
+  training and serving apply byte-identical transforms — no train/serve skew.
 - Dependencies are pinned in `requirements.txt`.
-```
+- The Dockerfile, CI runner, and recommended local environment all use Python 3.11.
