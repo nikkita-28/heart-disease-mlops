@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Scrape the Heart Disease API's /metrics endpoint.
+  # When run via docker-compose, "api" is the service DNS name.
+  - job_name: "heart-disease-api"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]
+
+  # Prometheus scraping itself (useful for the dashboard)
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]

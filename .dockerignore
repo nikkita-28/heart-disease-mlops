@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+mlruns/
+mlartifacts/
+notebooks/
+tests/
+screenshots/
+report/
+data/raw/
+.git/
+.github/
+.gitignore
+*.log
+.env

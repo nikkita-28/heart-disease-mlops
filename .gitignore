@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# MLflow
+mlruns/
+mlartifacts/
+
+# Data (keep raw download reproducible via script; ignore large local copies)
+data/raw/*.csv
+data/processed/*.csv
+
+# Models (optional: comment out if you want to commit the final model)
+# models/*.pkl
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+*.log
+
+# Env
+.env
+mlflow.db
+mlartifacts/

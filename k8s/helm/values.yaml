@@ -1,0 +1,25 @@
+replicaCount: 2
+
+image:
+  repository: heart-disease-api
+  tag: latest
+  pullPolicy: IfNotPresent
+
+service:
+  type: LoadBalancer
+  port: 80
+  targetPort: 8000
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Prometheus scrape annotations toggled on the pod template
+metrics:
+  enabled: true
+  port: 8000
+  path: /metrics

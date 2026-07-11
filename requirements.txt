@@ -1,0 +1,33 @@
+# Core ML / data
+pandas==2.2.2
+numpy==1.26.4
+scikit-learn==1.5.1
+xgboost==2.1.1
+ucimlrepo==0.0.7
+
+# Experiment tracking
+mlflow==2.16.2
+
+# Visualization
+matplotlib==3.9.2
+seaborn==0.13.2
+
+# Serving
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+pydantic==2.9.2
+
+# Monitoring
+prometheus-client==0.21.0
+prometheus-fastapi-instrumentator==7.0.0
+
+# Model persistence
+joblib==1.4.2
+
+# Testing / quality
+pytest==8.3.3
+httpx==0.27.2
+flake8==7.1.1
+
+# Utilities
+python-dotenv==1.0.1

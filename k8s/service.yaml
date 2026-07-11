@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: heart-disease-api
+  labels:
+    app: heart-disease-api
+spec:
+  # LoadBalancer works on cloud K8s (GKE/EKS/AKS). For Minikube use
+  # `minikube service heart-disease-api` or change type to NodePort.
+  type: LoadBalancer
+  selector:
+    app: heart-disease-api
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80          # external port
+      targetPort: 8000  # container port
