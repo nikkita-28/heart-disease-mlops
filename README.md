@@ -343,3 +343,114 @@ Prometheus · Grafana · GitHub Actions · pytest
   training and serving apply byte-identical transforms — no train/serve skew.
 - Dependencies are pinned in `requirements.txt`.
 - The Dockerfile, CI runner, and recommended local environment all use Python 3.11.
+
+## Accessing the API (Local Kubernetes)
+ 
+### Prerequisites
+ 
+- Docker Desktop with Kubernetes enabled (or Minikube running)
+- `kubectl` available on PATH
+- Repository cloned locally
+### 1. Build the image
+ 
+```bash
+docker build -t heart-disease-api:latest .
+```
+ 
+If using Minikube, point your shell at Minikube's Docker daemon first so the image is visible to the cluster:
+ 
+```bash
+# macOS / Linux
+eval $(minikube docker-env)
+ 
+# Windows PowerShell
+minikube docker-env | Invoke-Expression
+```
+ 
+### 2. Deploy to the cluster
+ 
+```bash
+kubectl apply -f k8s/
+kubectl get pods -w
+```
+ 
+Wait until the pod shows `1/1 Running`. Startup takes roughly 20 seconds while the model deserializes — this is why the readiness probe uses `initialDelaySeconds: 10` and `timeoutSeconds: 5`.
+ 
+### 3. Expose the service
+ 
+```bash
+kubectl port-forward svc/heart-disease-api 8000:80
+```
+ 
+The API is now available at `http://localhost:8000`.
+ 
+> If the Service is exposed as NodePort, you can reach it directly at `http://localhost:<nodePort>` without port-forwarding.
+ 
+### 4. Verify the service is live
+ 
+```bash
+curl http://localhost:8000/health
+```
+ 
+Expected response:
+ 
+```json
+{"status":"ok"}
+```
+ 
+### 5. Interactive API documentation
+ 
+Open **http://localhost:8000/docs** in a browser for the Swagger UI. Predictions can be submitted directly from this interface.
+ 
+### 6. Sample prediction request
+ 
+```bash
+curl -X POST http://localhost:8000/predict \
+  -H "Content-Type: application/json" \
+  -d '{
+    "age": 58,
+    "sex": 1,
+    "cp": 3,
+    "trestbps": 140,
+    "chol": 289,
+    "fbs": 0,
+    "restecg": 1,
+    "thalach": 124,
+    "exang": 1,
+    "oldpeak": 1.8,
+    "slope": 2,
+    "ca": 1,
+    "thal": 3
+  }'
+```
+ 
+Expected response:
+ 
+```json
+{
+  "prediction": 1,
+  "risk_label": "High Risk",
+  "probability": 0.8241
+}
+```
+ 
+**Note on the decision threshold:** this is a clinical screening model optimized for recall (F2 score). The classification threshold is **0.45**, not the default 0.50 — a probability of 0.47 will correctly return `prediction: 1`.
+ 
+**Note on input features:** feature engineering (`hr_reserve_ratio`, `chol_age_ratio`, `bp_category`) is performed inside the saved scikit-learn pipeline. Only the 13 raw features shown above need to be supplied in the request body.
+ 
+### 7. Monitoring
+ 
+- Prometheus metrics endpoint: **http://localhost:8000/metrics**
+- Full monitoring stack (Prometheus + Grafana):
+```bash
+docker compose up -d
+```
+ 
+- Grafana dashboard: **http://localhost:3000** (default credentials: `admin` / `admin`)
+- Prometheus UI: **http://localhost:9090**
+### 8. Tear down
+ 
+```bash
+kubectl delete -f k8s/
+docker compose down
+```
